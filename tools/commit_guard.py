@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -40,27 +41,19 @@ class GuardError(Exception):
     """Configuration or repository state cannot be checked safely."""
 
 
-def _git(
-    root: Path,
-    *args: str,
-    check: bool = True,
-) -> subprocess.CompletedProcess[bytes]:
+def _git_options(root: Path) -> dict[str, Any]:
     if not GIT or not os.path.isabs(GIT):
         raise GuardError("Git must resolve to an absolute executable path")
-    # Callers supply fixed Git subcommands and pass paths as separate arguments.
-    result = subprocess.run(
-        [GIT, "-C", str(root), *args],
-        capture_output=True,
-        check=False,
-    )
-    if check and result.returncode:
-        detail = result.stderr.decode("utf-8", errors="replace").strip()
-        raise GuardError(detail or f"git {' '.join(args)} failed")
-    return result
+    # executable selects the actual Git installation, independent of argv[0].
+    return {"executable": GIT, "cwd": root, "capture_output": True}
 
 
 def _repo_root(path: Path) -> Path:
-    result = _git(path.resolve(), "rev-parse", "--show-toplevel")
+    result = subprocess.run(
+        ["/usr/bin/git", "rev-parse", "--show-toplevel"],
+        check=True,
+        **_git_options(path.resolve()),
+    )
     return Path(result.stdout.decode("utf-8").strip()).resolve()
 
 
@@ -170,37 +163,43 @@ def _load_rules(
     return _validate_config(config)
 
 
-def _index_has(root: Path, path: str) -> bool:
-    result = _git(root, "ls-files", "--error-unmatch", "-z", "--", path, check=False)
-    if result.returncode not in (0, 1):
-        detail = result.stderr.decode("utf-8", errors="replace").strip()
-        raise GuardError(detail or f"cannot check index path {path!r}")
-    # Verify the pathspec did not match a different file, and avoid Git's
-    # quoting rules for spaces or non-ASCII filenames.
-    files = [entry for entry in result.stdout.split(b"\0") if entry]
-    return result.returncode == 0 and files == [path.encode("utf-8")]
+def _index_paths(root: Path) -> Counter[bytes]:
+    result = subprocess.run(
+        ["/usr/bin/git", "ls-files", "-z"],
+        check=True,
+        **_git_options(root),
+    )
+    return Counter(result.stdout.split(b"\0"))
 
 
 def _index_text(root: Path, path: str) -> str:
-    object_spec = f":{path}"
-    size_result = _git(root, "cat-file", "-s", object_spec, check=False)
-    if size_result.returncode:
-        raise GuardError(
-            f"required-text rule refers to a path missing from the Git index: {path}",
-        )
-    try:
-        size = int(size_result.stdout.decode("ascii").strip())
-    except ValueError as exc:
-        raise GuardError(f"cannot read indexed size for {path}") from exc
+    # Request exactly one stage-zero entry. Validation excludes newlines.
+    info = subprocess.run(
+        ["/usr/bin/git", "cat-file", "--batch-check"],
+        input=f":0:{path}\n".encode(),
+        check=True,
+        **_git_options(root),
+    ).stdout.split()
+    if len(info) != 3 or info[1] != b"blob" or not info[2].isdigit():
+        raise GuardError(f"cannot read indexed file {path}")
+    oid, _, raw_size = info
+    size = int(raw_size)
     if size > MAX_TEXT_BYTES:
         raise GuardError(
             f"required-text rule file exceeds {MAX_TEXT_BYTES} bytes: {path}",
         )
-    result = _git(root, "cat-file", "blob", object_spec, check=False)
-    if result.returncode:
+    # Read the sized object even if another writer stages a different file.
+    result = subprocess.run(
+        ["/usr/bin/git", "cat-file", "--batch"],
+        input=oid + b"\n",
+        check=True,
+        **_git_options(root),
+    )
+    header, _, data = result.stdout.partition(b"\n")
+    if header != b" ".join(info) or len(data) != size + 1:
         raise GuardError(f"cannot read indexed file {path}")
     try:
-        return result.stdout.decode("utf-8")
+        return data[:-1].decode("utf-8")
     except UnicodeDecodeError as exc:
         raise GuardError(f"required-text rule file is not UTF-8 text: {path}") from exc
 
@@ -254,8 +253,12 @@ def check_rules(
 ) -> list[str]:
     rules = _load_rules(root, config_path, working_tree=working_tree)
 
+    indexed = None if working_tree else _index_paths(root)
+
     def has_path(path: str) -> bool:
-        return (root / path).is_file() if working_tree else _index_has(root, path)
+        if indexed is None:
+            return (root / path).is_file()
+        return indexed[path.encode()] == 1
 
     def load_content(path: str) -> str:
         return (_working_text if working_tree else _index_text)(root, path)
@@ -271,15 +274,21 @@ def check_rules(
 
 
 def _absolute_git_dir(root: Path) -> Path:
-    raw = _git(root, "rev-parse", "--git-common-dir").stdout.decode("utf-8").strip()
-    path = Path(raw)
-    return (path if path.is_absolute() else root / path).resolve()
+    result = subprocess.run(
+        ["/usr/bin/git", "rev-parse", "--git-common-dir"],
+        check=True,
+        **_git_options(root),
+    )
+    return (root / result.stdout.decode().strip()).resolve()
 
 
 def _effective_hooks_dir(root: Path) -> Path:
-    raw = _git(root, "rev-parse", "--git-path", "hooks").stdout.decode("utf-8").strip()
-    path = Path(raw)
-    return (path if path.is_absolute() else root / path).resolve()
+    result = subprocess.run(
+        ["/usr/bin/git", "rev-parse", "--git-path", "hooks"],
+        check=True,
+        **_git_options(root),
+    )
+    return (root / result.stdout.decode().strip()).resolve()
 
 
 def _check_external_hooks_delegate(root: Path, local_hooks: Path) -> None:
@@ -399,7 +408,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"- {issue}", file=sys.stderr)
             return 1
         return 0
-    except GuardError as exc:
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode(errors="replace").strip()
+        print(f"commit guard error: {detail or 'Git failed'}", file=sys.stderr)
+        return 2
+    except (GuardError, OSError) as exc:
         print(f"commit guard error: {exc}", file=sys.stderr)
         return 2
 
