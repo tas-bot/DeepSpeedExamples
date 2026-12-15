@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "languages": [
+    {
+      "name": "python",
+      "package_manager": "pip",
+      "markers": [
+        "requirements.txt"
+      ],
+      "version_constraint": ">=3.8"
+    }
+  ],
+  "generated": {
+    "by": "repo-env-scan/v1",
+    "at": "2026-12-16",
+    "evidence": [
+      ".pre-commit-config.yaml",
+      "training/HelloDeepSpeed/requirements.txt",
+      "training/opsd/requirements.txt"
+    ]
+  },
+  "toolchain": {}
+}
