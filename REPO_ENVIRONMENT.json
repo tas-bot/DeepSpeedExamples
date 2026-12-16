@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "repository": "DeepSpeedExamples",
+  "primary_languages": ["Python", "Shell"],
+  "runtime": "Examples require the dependencies and hardware described by each example's own documentation.",
+  "verification": "Use the focused checks documented by the affected example; many workloads require GPUs and external model/data dependencies."
+}
