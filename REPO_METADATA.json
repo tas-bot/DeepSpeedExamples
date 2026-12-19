@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "long_term": {
+    "summary": "Provide training, inference, compression, benchmark, and application examples built with DeepSpeed.",
+    "source": "PURPOSE.md",
+    "source_hash": "git-blob:a97421c05d617f567d099c03a8d9f7c45060597e",
+    "updated_at": "2026-12-19"
+  },
+  "short_term": {
+    "summary": "Repository readiness is blocked until the host hook path delegates to the repository common hooks.",
+    "source": "docs/GOAL.md",
+    "source_hash": "git-blob:8d1dad5c7a248805e37cac2c4da0a26d64416958",
+    "updated_at": "2026-12-19",
+    "status": "blocked"
+  },
+  "verified_at": "2026-12-19T05:23:18Z"
+}
