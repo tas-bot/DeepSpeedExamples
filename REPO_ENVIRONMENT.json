@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "languages": [
+    {
+      "name": "python",
+      "package_manager": "none",
+      "markers": [
+        "applications/DeepSpeed-Chat/setup.py",
+        "training/rdsp/pyproject.toml"
+      ]
+    },
+    {
+      "name": "shell",
+      "package_manager": "none",
+      "markers": [
+        "training/rdsp/install.sh"
+      ]
+    }
+  ],
+  "toolchain": {
+    "mise": false
+  },
+  "generated": {
+    "by": "repository-standard-maintenance/v1",
+    "at": "2026-12-20",
+    "evidence": [
+      "applications/DeepSpeed-Chat/setup.py",
+      "training/rdsp/pyproject.toml",
+      "training/rdsp/install.sh"
+    ]
+  }
+}
